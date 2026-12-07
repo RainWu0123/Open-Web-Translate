@@ -171,4 +171,18 @@ describe('Netflix film-scoped track discovery', () => {
     await Promise.resolve(); await Promise.resolve();
     expect(discovery.lastPayload().tracks).toEqual([]);
   });
+
+  it('stashes a prefetched next-episode manifest and emits it when navigating to that episode', () => {
+    discovery = new NetflixTrackDiscovery();
+    discovery.start();
+    JSON.parse(manifest('100', [japanese]));
+    // Netflix prefetches episode 200 manifest before changing the URL
+    JSON.parse(manifest('200', [{ ...japanese, url: 'https://cdn.test/ep200-ja.ttml' }]));
+    expect(discovery.lastPayload().tracks[0].url).toBe('https://cdn.test/ja.ttml');
+
+    watch('200');
+    discovery.captureScope();
+    expect(discovery.lastPayload().tracks).toHaveLength(1);
+    expect(discovery.lastPayload().tracks[0].url).toBe('https://cdn.test/ep200-ja.ttml');
+  });
 });

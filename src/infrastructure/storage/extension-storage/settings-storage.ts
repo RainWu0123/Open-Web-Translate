@@ -69,14 +69,25 @@ export class SettingsStorage {
 
   /** Public change stream; raw credentials never leave this module. */
   static watch(callback: (newSettings: ExtensionSettings) => void): () => void {
-    if (!browser?.storage?.local?.onChanged) return () => {};
-    const listener = (changes: Record<string, { newValue?: unknown }>) => {
-      if (changes[STORAGE_KEYS.SETTINGS]) {
-        callback(this.toPublic(changes[STORAGE_KEYS.SETTINGS].newValue as StoredSettings | undefined));
-      }
-    };
-    browser.storage.local.onChanged.addListener(listener);
-    return () => browser.storage.local.onChanged.removeListener(listener);
+    if (browser?.storage?.local?.onChanged) {
+      const listener = (changes: Record<string, { newValue?: unknown }>) => {
+        if (changes[STORAGE_KEYS.SETTINGS]) {
+          callback(this.toPublic(changes[STORAGE_KEYS.SETTINGS].newValue as StoredSettings | undefined));
+        }
+      };
+      browser.storage.local.onChanged.addListener(listener);
+      return () => browser.storage.local.onChanged.removeListener(listener);
+    }
+    if (browser?.storage?.onChanged) {
+      const listener = (changes: Record<string, { newValue?: unknown }>, areaName: string) => {
+        if (areaName === 'local' && changes[STORAGE_KEYS.SETTINGS]) {
+          callback(this.toPublic(changes[STORAGE_KEYS.SETTINGS].newValue as StoredSettings | undefined));
+        }
+      };
+      browser.storage.onChanged.addListener(listener);
+      return () => browser.storage.onChanged.removeListener(listener);
+    }
+    return () => {};
   }
 
   static async migrateLegacyKeys(): Promise<void> {

@@ -567,28 +567,43 @@ function onSourceLanguageChange(e: Event) {
   }
 }
 
+let subtitleSizeSaveInFlight = false;
+let subtitleSizeSaveQueued = false;
+
 function onSubtitleSizeChange(key: 'subtitleOriginalFontSize' | 'subtitleTranslatedFontSize', e: Event) {
   settings.value[key] = Number((e.target as HTMLInputElement).value);
-  saveSubtitleSizes();
+  void saveSubtitleSizes();
 }
 
 async function saveSubtitleSizes() {
+  if (subtitleSizeSaveInFlight) {
+    subtitleSizeSaveQueued = true;
+    return;
+  }
+  subtitleSizeSaveInFlight = true;
   try {
-    const patch: Parameters<typeof SettingsStorage.set>[0] = {
-      subtitleOriginalFontSize: settings.value.subtitleOriginalFontSize,
-      subtitleTranslatedFontSize: settings.value.subtitleTranslatedFontSize,
-    };
-    if (isNetflixTab.value) {
-      const current = await SettingsStorage.get();
-      patch.netflix = {
-        ...(current.netflix || DEFAULT_NETFLIX_CONFIG),
-        primarySize: settings.value.subtitleOriginalFontSize,
-        secondarySize: settings.value.subtitleTranslatedFontSize,
+    do {
+      subtitleSizeSaveQueued = false;
+      const originalSize = settings.value.subtitleOriginalFontSize;
+      const translatedSize = settings.value.subtitleTranslatedFontSize;
+      const patch: Parameters<typeof SettingsStorage.set>[0] = {
+        subtitleOriginalFontSize: originalSize,
+        subtitleTranslatedFontSize: translatedSize,
       };
-    }
-    await SettingsStorage.set(patch);
+      if (isNetflixTab.value) {
+        const current = await SettingsStorage.get();
+        patch.netflix = {
+          ...(current.netflix || DEFAULT_NETFLIX_CONFIG),
+          primarySize: originalSize,
+          secondarySize: translatedSize,
+        };
+      }
+      await SettingsStorage.set(patch);
+    } while (subtitleSizeSaveQueued);
   } catch {
     errorMessage.value = t('error.saveSubtitle');
+  } finally {
+    subtitleSizeSaveInFlight = false;
   }
 }
 

@@ -552,17 +552,17 @@ export class NetflixCaptionAdapter extends CaptionAdapterBase {
   async start(
     targetLang?: string,
     displayMode?: string,
-    origSize = 18,
-    transSize = 22,
-    origColor = '#ffffff',
-    transColor = '#d4d4d4',
+    origSize?: number,
+    transSize?: number,
+    origColor?: string,
+    transColor?: string,
   ) {
     if (targetLang) this.targetLang = targetLang;
     if (displayMode) this.displayMode = displayMode;
-    this.subtitleOriginalFontSize = origSize;
-    this.subtitleTranslatedFontSize = transSize;
-    this.subtitleOriginalColor = origColor;
-    this.subtitleTranslatedColor = transColor;
+    if (origSize !== undefined) this.subtitleOriginalFontSize = origSize;
+    if (transSize !== undefined) this.subtitleTranslatedFontSize = transSize;
+    if (origColor !== undefined) this.subtitleOriginalColor = origColor;
+    if (transColor !== undefined) this.subtitleTranslatedColor = transColor;
 
     this.syncVideoIdentity();
 
@@ -573,6 +573,7 @@ export class NetflixCaptionAdapter extends CaptionAdapterBase {
     // line ready to render. The mask is applied only after renderOverlay().
     const host = this.getOverlayHost();
     this.overlayRenderer.mount(host);
+    this.refreshVisibleSubtitleStyle();
 
     this.startObserver();
     this.learningMode.attach();
@@ -1066,33 +1067,36 @@ export class NetflixCaptionAdapter extends CaptionAdapterBase {
     return this.domCueTimeline.timeline();
   }
 
-  private findAiSourceTrack(): DiscoveredTrack | undefined {
-    const downloadable = this.discoveredTracks.filter((track) => Boolean(track.url));
-    if (downloadable.length === 0) return undefined;
+  private findAiSourceTrack(requireUrl = true): DiscoveredTrack | undefined {
+    const candidates = requireUrl
+      ? this.discoveredTracks.filter((track) => Boolean(track.url))
+      : this.discoveredTracks;
+    if (candidates.length === 0) return undefined;
 
-    if (this.originalTrackId) return downloadable.find(track => track.id === this.originalTrackId);
+    if (this.originalTrackId) return candidates.find(track => track.id === this.originalTrackId);
 
     const normalizedSource = (this.sourceLang || '').toLowerCase().replace(/_/g, '-');
     if (normalizedSource && normalizedSource !== 'auto') {
       const prefix = normalizedSource.split('-')[0];
-      const explicit = downloadable.find((track) => {
+      const explicit = candidates.find((track) => {
         const lang = (track.language || '').toLowerCase().replace(/_/g, '-');
         return lang === normalizedSource || lang.startsWith(prefix);
       });
       if (explicit && !trackMatchesTargetLanguage(explicit, this.targetLang)) return explicit;
     }
 
-    // In auto mode, prefer any downloadable track that is not already the
+    // In auto mode, prefer any candidate track that is not already the
     // requested target language. Netflix typically exposes the currently
     // selected/source subtitle near the front of the manifest track list.
-    return downloadable.find(track => track.id === this.aiSelectedSourceId) ||
-      downloadable.find((track) => !trackMatchesTargetLanguage(track, this.targetLang));
+    return candidates.find(track => track.id === this.aiSelectedSourceId) ||
+      candidates.find((track) => !trackMatchesTargetLanguage(track, this.targetLang));
   }
 
   private async startAiPrefetchOrFallback(): Promise<boolean> {
     if (!this.isActive) return false;
-    const source = this.findAiSourceTrack();
-    if (!source?.url) {
+    this.syncVideoIdentity();
+    const source = this.findAiSourceTrack(true) ?? this.findAiSourceTrack(false);
+    if (!source) {
       this.cancelAiPrefetch();
       this.scheduleNativeTrackRetry();
       return false;
@@ -1109,10 +1113,18 @@ export class NetflixCaptionAdapter extends CaptionAdapterBase {
         try {
           const active = await bridgeRequest<{ trackId: string }>(BRIDGE.messageType.GET_ACTIVE_TRACK, {}, 2000);
           chosen = this.discoveredTracks.find(track => track.url &&
-            (String(track.id) === String(active?.trackId) || String(track.rawTrack?.trackId) === String(active?.trackId) || track.language === active?.trackId)) || source;
+            (String(track.id) === String(active?.trackId) || String(track.rawTrack?.trackId) === String(active?.trackId) || track.language === active?.trackId))
+            || this.discoveredTracks.find(track =>
+              String(track.id) === String(active?.trackId) || String(track.rawTrack?.trackId) === String(active?.trackId) || track.language === active?.trackId)
+            || source;
         } catch { /* Some player versions do not expose the selected track. */ }
       }
       if (!this.isActive || generation !== this.routeGeneration || key !== this.aiLoadingKey) return false;
+      if (!chosen.url) {
+        const hydrated = await this.ensureTrackDownloadUrl(chosen);
+        if (!hydrated?.url || !this.isActive || generation !== this.routeGeneration || key !== this.aiLoadingKey) return false;
+        chosen = hydrated;
+      }
       this.aiSelectedSourceId = chosen.id;
       return this.aiPrefetch.load(chosen, () => key === this.aiLoadingKey, () => { this.inlineRenderEpoch += 1; });
     })();
