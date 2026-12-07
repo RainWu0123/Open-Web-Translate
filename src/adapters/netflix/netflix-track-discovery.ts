@@ -249,6 +249,8 @@ export class NetflixTrackDiscovery {
   private scopeEpoch = 0;
   private playerSessionId = getMainVideoPlayer()?.id || '';
   private retiredSessions = new Set<string>();
+  private visitedVideoIds = new Set<string>([this.videoId]);
+  private prefetchedManifests = new Map<string, any[]>();
   private navigationCleanup: (() => void) | null = null;
   private capturedTracksStore: any[] = [];
   private lastCaptureSource = 'none';
@@ -276,7 +278,13 @@ export class NetflixTrackDiscovery {
       if (this.playerSessionId) this.retiredSessions.add(this.playerSessionId);
       this.playerSessionId = '';
       this.videoId = nextVideoId;
+      this.visitedVideoIds.add(nextVideoId);
       this.resetScope();
+      const prefetched = this.prefetchedManifests.get(nextVideoId);
+      if (prefetched?.length) {
+        this.prefetchedManifests.delete(nextVideoId);
+        this.emit('prefetched manifest cache', prefetched, true);
+      }
     }
     const session = getMainVideoPlayer(undefined, this.retiredSessions)?.id;
     if (session && !this.retiredSessions.has(session)) {
@@ -284,6 +292,17 @@ export class NetflixTrackDiscovery {
       this.playerSessionId = session;
     }
     return { videoId: this.videoId, epoch: this.scopeEpoch };
+  }
+
+  private stashPrefetchedManifest(videoId: string, tracks: any[]): void {
+    if (!videoId || videoId === this.videoId || this.visitedVideoIds.has(videoId)) return;
+    if (!tracks.some((track) => Boolean(extractTrackUrlUniversal(track)))) return;
+    this.prefetchedManifests.delete(videoId);
+    this.prefetchedManifests.set(videoId, tracks);
+    while (this.prefetchedManifests.size > 5) {
+      const oldestKey = this.prefetchedManifests.keys().next().value;
+      if (oldestKey !== undefined) this.prefetchedManifests.delete(oldestKey);
+    }
   }
 
   public isCurrentScope(scope: NetflixCaptureScope): boolean {
@@ -513,9 +532,12 @@ export class NetflixTrackDiscovery {
           const scope = this.captureScope();
           const found = this.findTimedTextTracks(result);
           // A global parse has no request provenance. After navigation only
-          // a manifest identifying the current film is safe to accept.
+          // a manifest identifying the current film is safe to accept;
+          // upcoming episode manifests are stashed by exact videoId.
           if (found && (found.videoId === scope.videoId || (!found.videoId && scope.epoch === 0))) {
             this.emit('JSON.parse deep intercept', found.tracks);
+          } else if (found?.videoId) {
+            this.stashPrefetchedManifest(found.videoId, found.tracks);
           }
         }
       } catch {
@@ -561,6 +583,8 @@ export class NetflixTrackDiscovery {
               const found = this.findTimedTextTracks(parseJson(text));
               if (found && (!found.videoId || found.videoId === scope.videoId)) {
                 this.emit('fetch response clone', found.tracks);
+              } else if (found?.videoId) {
+                this.stashPrefetchedManifest(found.videoId, found.tracks);
               }
             } catch {}
           }).catch(() => {});

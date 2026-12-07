@@ -713,4 +713,52 @@ describe('NetflixCaptionAdapter Unit Tests', () => {
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect((adapter as any).isActive).toBe(false);
   });
+
+  it('preserves configured font sizes when starting via updateConfig or setActive', async () => {
+    adapter.updateConfig({ enabled: true, primarySize: 26, secondarySize: 17 });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    (adapter as any).renderOverlay('俺さ（久美子）ん？', '是我（久美子）吧？');
+
+    const host = document.getElementById('owt-netflix-overlay-host');
+    const origEl = host?.shadowRoot?.querySelector<HTMLElement>('span[data-kind="original"]');
+    const transEl = host?.shadowRoot?.querySelector<HTMLElement>('span[data-kind="translated"]');
+    expect(origEl?.style.fontSize).toBe('26px');
+    expect(transEl?.style.fontSize).toBe('17px');
+
+    adapter.setActive(false);
+    adapter.setActive(true);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    (adapter as any).renderOverlay('俺さ（久美子）ん？', '是我（久美子）吧？');
+
+    expect(host?.shadowRoot?.querySelector<HTMLElement>('span[data-kind="original"]')?.style.fontSize).toBe('26px');
+    expect(host?.shadowRoot?.querySelector<HTMLElement>('span[data-kind="translated"]')?.style.fontSize).toBe('17px');
+  });
+
+  it('hydrates a URL-less source track for AI prefetch instead of falling back to realtime DOM scraping', async () => {
+    const a = adapter as any;
+    a.isActive = true;
+    a.sourceLang = 'ja';
+    a.targetLang = 'zh-Hant';
+    a.selectionMode = 'auto';
+    a.selectedTrackId = 'ai-translate';
+    const jaTrack = {
+      id: 'ja-track', language: 'ja', label: '日本語',
+      url: '', isCC: false, hasUrl: false,
+    };
+    a.discoveredTracks = [jaTrack];
+    a.trackManager.setDiscoveredTracks([jaTrack]);
+    vi.mocked(bridgeRequest).mockResolvedValueOnce({ url: 'https://example.test/ja.ttml' } as any);
+    vi.spyOn(adapter, 'fetchTtmlXml').mockResolvedValueOnce(
+      '<tt><body><div><p begin="00:00:01.000" end="00:00:03.000">おはようございます</p></div></body></tt>',
+    );
+
+    const started = await a.startAiPrefetchOrFallback();
+    expect(started).toBe(true);
+    expect(bridgeRequest).toHaveBeenCalledWith(
+      BRIDGE.messageType.HYDRATE_TRACK,
+      { trackId: 'ja-track', expectedLanguage: 'ja', performSeek: true, videoId: window.location.pathname },
+      4000,
+    );
+    expect(adapter.getStateInfo().translationMode).toBe('prefetch');
+  });
 });

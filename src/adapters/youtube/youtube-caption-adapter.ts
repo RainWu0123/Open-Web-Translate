@@ -727,17 +727,17 @@ export class YouTubeCaptionAdapter extends CaptionAdapterBase {
   async start(
     targetLang?: string,
     displayMode?: string,
-    origSize: number = DEFAULT_SETTINGS.subtitleOriginalFontSize ?? 18,
-    transSize: number = DEFAULT_SETTINGS.subtitleTranslatedFontSize ?? 22,
-    origColor: string = DEFAULT_SETTINGS.subtitleOriginalColor ?? '#ffffff',
-    transColor: string = DEFAULT_SETTINGS.subtitleTranslatedColor ?? '#d4d4d4',
+    origSize?: number,
+    transSize?: number,
+    origColor?: string,
+    transColor?: string,
   ) {
     if (targetLang) this.targetLang = targetLang;
     if (displayMode) this.displayMode = displayMode;
-    this.subtitleOriginalFontSize = origSize;
-    this.subtitleTranslatedFontSize = transSize;
-    this.subtitleOriginalColor = origColor;
-    this.subtitleTranslatedColor = transColor;
+    if (origSize !== undefined) this.subtitleOriginalFontSize = origSize;
+    if (transSize !== undefined) this.subtitleTranslatedFontSize = transSize;
+    if (origColor !== undefined) this.subtitleOriginalColor = origColor;
+    if (transColor !== undefined) this.subtitleTranslatedColor = transColor;
     this.currentVideoId = new URLSearchParams(window.location.search).get('v');
 
     this.isActive = true;
